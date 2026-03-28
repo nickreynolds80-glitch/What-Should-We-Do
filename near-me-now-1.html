@@ -1,0 +1,188 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Near Me Now</title>
+<style>
+body{font-family:Arial,Helvetica,sans-serif;background:#f4f6f8;margin:0;padding:0;color:#222}
+header{background:#111;color:#fff;padding:20px;text-align:center}
+.container{max-width:900px;margin:auto;padding:20px}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:15px}
+input,select,button{padding:10px;border-radius:8px;border:1px solid #ccc}
+button{background:#111;color:white;border:none;cursor:pointer}
+button:hover{opacity:.9}
+.card{background:white;border-radius:14px;padding:15px;margin-bottom:12px;box-shadow:0 2px 6px rgba(0,0,0,.08)}
+.tag{display:inline-block;background:#eee;padding:4px 8px;border-radius:999px;font-size:12px;margin-right:6px}
+.map{margin-top:20px;border-radius:12px;overflow:hidden}
+.small{color:#666;font-size:14px}
+</style>
+</head>
+<body>
+
+<header>
+<h1>Near Me Now</h1>
+<p>Find things to do near your location</p>
+</header>
+
+<div class="container">
+
+<div class="controls">
+<input id="search" placeholder="Search parks, food, museums...">
+<select id="radius">
+<option value="5">5 miles</option>
+<option value="10" selected>10 miles</option>
+<option value="20">20 miles</option>
+<option value="30">30 miles</option>
+</select>
+<button onclick="loadPlaces()">Refresh</button>
+</div>
+
+<div id="status" class="small"></div>
+<div id="results"></div>
+
+<div class="map">
+<iframe id="mapFrame" width="100%" height="300" style="border:0"></iframe>
+</div>
+
+</div>
+
+<script>
+
+let coords = null
+let places = []
+
+function toRad(v){return v*Math.PI/180}
+
+function distanceMiles(lat1,lon1,lat2,lon2){
+const R=3958.8
+const dLat=toRad(lat2-lat1)
+const dLon=toRad(lon2-lon1)
+const a=Math.sin(dLat/2)**2+Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2
+const c=2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))
+return R*c
+}
+
+function category(tags){
+if(tags.tourism==="museum") return "History"
+if(tags.leisure==="park") return "Outdoors"
+if(tags.amenity==="restaurant"||tags.amenity==="cafe") return "Food"
+return "Attraction"
+}
+
+function render(){
+const search=document.getElementById("search").value.toLowerCase()
+const container=document.getElementById("results")
+container.innerHTML=""
+
+places
+.filter(p=>p.name.toLowerCase().includes(search)||p.category.toLowerCase().includes(search))
+.sort((a,b)=>a.distance-b.distance)
+.forEach(p=>{
+
+const el=document.createElement("div")
+el.className="card"
+
+el.innerHTML=`
+<h3>${p.name}</h3>
+<div class="small">${p.distance.toFixed(1)} miles away</div>
+<p>${p.address||""}</p>
+<div>
+<span class="tag">${p.category}</span>
+</div>
+<br>
+<a href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}" target="_blank">
+<button>Directions</button>
+</a>
+`
+
+container.appendChild(el)
+
+})
+}
+
+async function loadPlaces(){
+
+if(!coords){
+document.getElementById("status").innerText="Getting your location..."
+return
+}
+
+document.getElementById("status").innerText="Loading nearby places..."
+
+const radiusMiles=parseInt(document.getElementById("radius").value)
+const radiusMeters=radiusMiles*1609
+
+const query=`
+[out:json];
+(
+node(around:${radiusMeters},${coords.lat},${coords.lon})[tourism=museum];
+node(around:${radiusMeters},${coords.lat},${coords.lon})[tourism=attraction];
+node(around:${radiusMeters},${coords.lat},${coords.lon})[leisure=park];
+node(around:${radiusMeters},${coords.lat},${coords.lon})[amenity=restaurant];
+node(around:${radiusMeters},${coords.lat},${coords.lon})[amenity=cafe];
+);
+out;
+`
+
+const res=await fetch("https://overpass-api.de/api/interpreter",{
+method:"POST",
+body:query
+})
+
+const data=await res.json()
+
+places=data.elements
+.filter(e=>e.tags && e.lat)
+.map(e=>({
+name:e.tags.name||"Unnamed place",
+category:category(e.tags),
+lat:e.lat,
+lon:e.lon,
+address:(e.tags["addr:street"]||"")+" "+(e.tags["addr:city"]||""),
+distance:distanceMiles(coords.lat,coords.lon,e.lat,e.lon)
+}))
+
+render()
+
+document.getElementById("status").innerText=`Found ${places.length} nearby places`
+
+}
+
+function initLocation(){
+
+if(!navigator.geolocation){
+document.getElementById("status").innerText="Geolocation not supported"
+return
+}
+
+navigator.geolocation.getCurrentPosition(pos=>{
+
+coords={
+lat:pos.coords.latitude,
+lon:pos.coords.longitude
+}
+
+document.getElementById("status").innerText="Location detected"
+
+document.getElementById("mapFrame").src=
+`https://www.openstreetmap.org/export/embed.html?bbox=${coords.lon-0.03}%2C${coords.lat-0.02}%2C${coords.lon+0.03}%2C${coords.lat+0.02}&layer=mapnik&marker=${coords.lat}%2C${coords.lon}`
+
+loadPlaces()
+
+},
+()=>{
+document.getElementById("status").innerText="Location access denied"
+})
+
+}
+
+initLocation()
+
+document.getElementById("search").addEventListener("input",render)
+
+</script>
+
+</body>
+</html>
